@@ -79,8 +79,8 @@ class _StudentsPageState extends State<StudentsPage> {
     }
 
     return decoded.values
-        .whereType>()
-        .map(Student.fromJson)
+        .where((e) => e is Map)
+        .map((e) => Student.fromJson(Map.from(e as Map)))
         .toList();
   }
 
