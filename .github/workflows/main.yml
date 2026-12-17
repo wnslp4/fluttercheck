@@ -1,51 +1,82 @@
-name: Build Flutter APK
+name: Build APK & Deploy Flutter Web
 
 on:
   push:
-    branches: [ "main" ] # Срабатывает при пуше в основную ветку
-  workflow_dispatch: # Позволяет запустить сборку вручную кнопкой в GitHub
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
 
 jobs:
-  build:
+  build-android:
     runs-on: ubuntu-latest
-
     steps:
-      # 1. Клонируем репозиторий
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Устанавливаем Java (нужна для сборки Android)
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
-          distribution: 'zulu'
+          distribution: 'temurin'
           java-version: '17'
 
-      # 3. Устанавливаем Flutter
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           cache: true
-      # 4. клиним
-      - name: Install dependencies
-        run: flutter clean      
-      # 4. create!!!!!!!!!!!!!!!!!      
-      - name: Install dependencies
-        run: flutter create .
-      # 4. Загружаем зависимости
+
       - name: Install dependencies
         run: flutter pub get
 
-     
-
-      # 6. Собираем релизный APK
       - name: Build APK
         run: flutter build apk --release
 
-      # 7. Загружаем готовый APK как артефакт, чтобы его можно было скачать
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-apk
+          name: app-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+  build-and-deploy-web:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Ensure web folder exists
+        run: |
+          if [ ! -d "web" ]; then
+            flutter create --platforms=web .
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Flutter Web
+        run: flutter build web --release --base-href "/fluttercheck/"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
