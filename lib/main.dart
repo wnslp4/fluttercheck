@@ -150,7 +150,7 @@ class _StudentsPageState extends State<StudentsPage> {
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: _openAddPage,
-        tooltip: 'Добавить студента',
+        tooltip: 'Добавить студента!!!',
         child: const Icon(Icons.add),
       ),
     );
