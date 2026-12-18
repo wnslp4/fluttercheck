@@ -5,6 +5,9 @@ import 'package:http/http.dart' as http;
 const String dbUrl =
     'https://college-8cfa3-default-rtdb.firebaseio.com/students.json';
 
+// Уникальное имя твоего канала в ntfy.sh (при желании можешь поменять)
+const String ntfyTopic = 'lobanova-students-6767';
+
 void main() {
   runApp(const MyApp());
 }
@@ -39,11 +42,11 @@ class Student {
     required this.gradYear,
   });
 
-  factory Student.fromJson(Map<String, dynamic> json) {
+  factory Student.fromJson(Map json) {
     return Student(
       name: (json['name'] ?? '-').toString(),
       major: (json['major'] ?? '-').toString(),
-      gradYear: int.tryParse(json['gradYear'].toString()) ?? 0,
+      gradYear: int.tryParse((json['gradYear'] ?? '0').toString()) ?? 0,
     );
   }
 }
@@ -74,7 +77,7 @@ class _StudentsPageState extends State<StudentsPage> {
     }
 
     final decoded = jsonDecode(response.body);
-    if (decoded == null || decoded is! Map<String, dynamic>) {
+    if (decoded == null || decoded is! Map) {
       return [];
     }
 
@@ -91,12 +94,14 @@ class _StudentsPageState extends State<StudentsPage> {
   }
 
   Future<void> _openAddPage() async {
-    final added = await Navigator.push<bool>(
+    final addedName = await Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => const AddStudentPage()),
     );
-    if (added == true) {
+    if (addedName is String && addedName.isNotEmpty) {
       _refresh();
+      if (!mounted) return;
+      NotificationService.showNewStudent(context, addedName);
     }
   }
 
@@ -150,7 +155,7 @@ class _StudentsPageState extends State<StudentsPage> {
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: _openAddPage,
-        tooltip: 'Добавить студента!!!',
+        tooltip: 'Добавить студента',
         child: const Icon(Icons.add),
       ),
     );
@@ -198,9 +203,10 @@ class _AddStudentPageState extends State<AddStudentPage> {
         }),
       );
 
-      if (!mounted) return;
       if (response.statusCode == 200) {
-        Navigator.pop(context, true);
+        await NotificationService.sendGlobalPush(name, major, year);
+        if (!mounted) return;
+        Navigator.pop(context, name);
       } else {
         throw Exception('Код ответа: ${response.statusCode}');
       }
@@ -266,5 +272,105 @@ class _AddStudentPageState extends State<AddStudentPage> {
         ),
       ),
     );
+  }
+}
+
+// =======================
+// СЕРВИС УВЕДОМЛЕНИЙ (внутри приложения + ntfy.sh)
+// =======================
+class NotificationService {
+  // Общий push через HTTP на все устройства, подписанные на канал ntfy.sh
+  static Future<void> sendGlobalPush(
+    String name,
+    String major,
+    int year,
+  ) async {
+    try {
+      await http.post(
+        Uri.parse('https://ntfy.sh/$ntfyTopic'),
+        body: utf8.encode('Новый студент: $name ($major, выпуск $year)'),
+      );
+    } catch (_) {
+      // Если пуш-сервис временно недоступен, сохранение в Firebase не ломается
+    }
+  }
+
+  // Всплывающее push-уведомление поверх экранов внутри самого приложения
+  static void showNewStudent(BuildContext context, String studentName) {
+    final overlay = Overlay.of(context);
+    late OverlayEntry entry;
+
+    entry = OverlayEntry(
+      builder: (context) => Positioned(
+        top: MediaQuery.of(context).padding.top + 16,
+        left: 16,
+        right: 16,
+        child: Material(
+          color: Colors.transparent,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1F2937),
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: const [
+                BoxShadow(
+                  color: Colors.black26,
+                  blurRadius: 12,
+                  offset: Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.notifications_active,
+                  color: Color.fromARGB(255, 115, 205, 233),
+                  size: 28,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'Новая запись добавлена',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Студент "$studentName" сохранён в Firebase',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () {
+                    if (entry.mounted) entry.remove();
+                  },
+                  icon: const Icon(Icons.close, color: Colors.white54, size: 20),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    overlay.insert(entry);
+
+    Future.delayed(const Duration(seconds: 4), () {
+      if (entry.mounted) {
+        entry.remove();
+      }
+    });
   }
 }
