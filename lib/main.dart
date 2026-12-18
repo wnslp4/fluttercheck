@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -5,8 +6,8 @@ import 'package:http/http.dart' as http;
 const String dbUrl =
     'https://college-8cfa3-default-rtdb.firebaseio.com/students.json';
 
-// Уникальное имя твоего канала в ntfy.sh (при желании можешь поменять)
-const String ntfyTopic = 'lobanova-students-6767';
+const String notifyUrl =
+    'https://college-8cfa3-default-rtdb.firebaseio.com/lastNotification.json';
 
 void main() {
   runApp(const MyApp());
@@ -52,7 +53,7 @@ class Student {
 }
 
 // =======================
-// ЭКРАН 1: Список (FutureBuilder)
+// ЭКРАН 1: Список (FutureBuilder + опрос уведомлений)
 // =======================
 class StudentsPage extends StatefulWidget {
   const StudentsPage({super.key});
@@ -63,11 +64,51 @@ class StudentsPage extends StatefulWidget {
 
 class _StudentsPageState extends State<StudentsPage> {
   late Future<List<Student>> _studentsFuture;
+  Timer? _pollTimer;
+  int? _lastTimestamp;
 
   @override
   void initState() {
     super.initState();
     _studentsFuture = _fetchStudents();
+    _pollNotification(initial: true);
+    _pollTimer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => _pollNotification(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _pollNotification({bool initial = false}) async {
+    try {
+      final response = await http.get(Uri.parse(notifyUrl));
+      if (response.statusCode != 200) return;
+
+      final data = jsonDecode(response.body);
+      if (data == null || data is! Map) return;
+
+      final ts = int.tryParse((data['timestamp'] ?? '').toString());
+      if (ts == null) return;
+
+      final prev = _lastTimestamp;
+      if (initial || prev == null) {
+        _lastTimestamp = ts;
+        return;
+      }
+
+      if (ts > prev) {
+        _lastTimestamp = ts;
+        final name = (data['name'] ?? 'Новый студент').toString();
+        if (!mounted) return;
+        _refresh();
+        NotificationService.showNewStudent(context, name);
+      }
+    } catch (_) {}
   }
 
   Future<List<Student>> _fetchStudents() async {
@@ -94,14 +135,13 @@ class _StudentsPageState extends State<StudentsPage> {
   }
 
   Future<void> _openAddPage() async {
-    final addedName = await Navigator.push(
+    final added = await Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => const AddStudentPage()),
     );
-    if (addedName is String && addedName.isNotEmpty) {
+    if (added == true) {
       _refresh();
-      if (!mounted) return;
-      NotificationService.showNewStudent(context, addedName);
+      _pollNotification();
     }
   }
 
@@ -204,9 +244,9 @@ class _AddStudentPageState extends State<AddStudentPage> {
       );
 
       if (response.statusCode == 200) {
-        await NotificationService.sendGlobalPush(name, major, year);
+        await NotificationService.sendGlobalPush(name);
         if (!mounted) return;
-        Navigator.pop(context, name);
+        Navigator.pop(context, true);
       } else {
         throw Exception('Код ответа: ${response.statusCode}');
       }
@@ -276,26 +316,24 @@ class _AddStudentPageState extends State<AddStudentPage> {
 }
 
 // =======================
-// СЕРВИС УВЕДОМЛЕНИЙ (внутри приложения + ntfy.sh)
+// СЕРВИС УВЕДОМЛЕНИЙ (через Firebase RTDB + Overlay)
 // =======================
 class NotificationService {
-  // Общий push через HTTP на все устройства, подписанные на канал ntfy.sh
-  static Future<void> sendGlobalPush(
-    String name,
-    String major,
-    int year,
-  ) async {
+  // Пишет последнее событие в /lastNotification.json — его ловят все устройства
+  static Future<void> sendGlobalPush(String studentName) async {
     try {
-      await http.post(
-        Uri.parse('https://ntfy.sh/$ntfyTopic'),
-        body: utf8.encode('Новый студент: $name ($major, выпуск $year)'),
+      await http.put(
+        Uri.parse(notifyUrl),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'name': studentName,
+          'timestamp': DateTime.now().millisecondsSinceEpoch,
+        }),
       );
-    } catch (_) {
-      // Если пуш-сервис временно недоступен, сохранение в Firebase не ломается
-    }
+    } catch (_) {}
   }
 
-  // Всплывающее push-уведомление поверх экранов внутри самого приложения
+  // Показывает всплывающее уведомление поверх экрана
   static void showNewStudent(BuildContext context, String studentName) {
     final overlay = Overlay.of(context);
     late OverlayEntry entry;
